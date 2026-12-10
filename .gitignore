@@ -8,6 +8,7 @@
 *.mkv
 *.webm
 out/
+data/
 *_pose.npz
 
 # Pose model (downloaded on first run)

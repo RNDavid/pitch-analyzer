@@ -1,0 +1,12 @@
+services:
+  pitch-analyzer:
+    build: .
+    image: pitch-analyzer
+    container_name: pitch-analyzer
+    # Only reachable from this computer, not from the network.
+    ports:
+      - "127.0.0.1:8080:8080"
+    # Videos and results live in the "data" folder next to this file.
+    volumes:
+      - ./data:/data
+    restart: unless-stopped

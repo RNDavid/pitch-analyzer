@@ -3,16 +3,12 @@
 from __future__ import annotations
 
 import argparse
-import csv
-import json
 import re
-import subprocess
 import sys
 from pathlib import Path
 
-from .analysis import analyze
 from .checks import load_guides
-from .pose import PoseTrack, read_frames, track_pose
+from .pipeline import Options, run
 
 
 def parse_height(s: str) -> float:
@@ -25,19 +21,6 @@ def parse_height(s: str) -> float:
     if m := re.fullmatch(r"(\d+(?:\.\d+)?)(?:in)?", s):
         return float(m.group(1))
     raise argparse.ArgumentTypeError(f"Can't read height '{s}'. Try 66, 5ft6, 5-6 or 168cm.")
-
-
-def is_iphone_slow_motion(path: Path) -> bool:
-    """iPhone slow-motion exports carry this QuickTime tag."""
-    try:
-        out = subprocess.run(
-            ["ffprobe", "-v", "error", "-show_entries", "format_tags", "-of", "json", str(path)],
-            capture_output=True, text=True, check=True,
-        ).stdout
-    except (OSError, subprocess.CalledProcessError):
-        return False
-    tags = json.loads(out).get("format", {}).get("tags", {})
-    return str(tags.get("com.apple.quicktime.full-frame-rate-playback-intent")) == "0"
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -70,75 +53,29 @@ def main(argv: list[str] | None = None) -> int:
     if not args.video.exists():
         print(f"No such file: {args.video}", file=sys.stderr)
         return 2
-    args.out.mkdir(parents=True, exist_ok=True)
-    stem = args.video.stem
-    cache = args.out / f"{stem}_pose.npz"
+    opts = Options(
+        height_in=args.height, throws=args.throws, capture_fps=args.capture_fps,
+        speed=args.speed, freeze_s=args.freeze, lift_start=args.lift_start,
+        peak_lift=args.peak_lift, foot_strike=args.foot_strike, release=args.release,
+        render=not args.no_video, guides=load_guides(args.guides),
+    )
+    last = {"stage": None}
 
-    print(f"Reading {args.video} ...")
-    frames, fps = read_frames(args.video)
-    if cache.exists():
-        track = PoseTrack.load(cache)
-        if track.n_frames != len(frames):
-            track = None
-    else:
-        track = None
-    if track is None:
-        print(f"Tracking the body in {len(frames)} frames (this takes a little while) ...")
-        track = track_pose(frames, fps)
-        track.save(cache)
+    def progress(stage: str, frac: float) -> None:
+        if stage != last["stage"]:
+            print(f"{stage} ...")
+            last["stage"] = stage
 
-    slow_mo = is_iphone_slow_motion(args.video)
-    speed = args.speed if args.speed is not None else (1.0 if slow_mo else 0.5)
-    overrides = {
-        "lift_start": args.lift_start, "peak_lift": args.peak_lift,
-        "foot_strike": args.foot_strike, "release": args.release,
-    }
-    a = analyze(track, args.height, args.throws, args.capture_fps, slow_mo, overrides,
-                load_guides(args.guides))
-
-    ev = a.events.as_dict()
-    print(f"Throws: {a.sides.throws}{' (detected)' if a.handedness_auto else ''}   "
-          f"Camera: {a.camera_view}   Slow motion: {'yes' if slow_mo else 'no'}")
+    summary = run(args.video, args.out, opts, progress=progress)
+    ev = summary["events"]
+    print(f"Throws: {summary['throws']}{' (detected)' if summary['throws_detected'] else ''}   "
+          f"Camera: {summary['camera_view']}   Slow motion: {'yes' if summary['slow_motion'] else 'no'}")
     print("Key frames: " + ", ".join(
-        f"{k.replace('_', ' ')} {v}{'' if a.events.auto[k] else ' (set by hand)'}" for k, v in ev.items()))
-    for w in a.warnings:
+        f"{k.replace('_', ' ')} {v}{'' if summary['events_auto'][k] else ' (set by hand)'}"
+        for k, v in ev.items()))
+    for w in summary["notes"]:
         print(f"Note: {w}")
-
-    summary = {
-        "video": str(args.video),
-        "height_in": round(args.height, 1),
-        "throws": a.sides.throws,
-        "camera_view": a.camera_view,
-        "slow_motion": slow_mo,
-        "capture_fps": args.capture_fps,
-        "events": ev,
-        "at_foot_strike": {k: round(v, 1) for k, v in a.at_fs.items()},
-        "at_release": {k: round(v, 1) for k, v in a.at_release.items()},
-        "tempo": a.tempo,
-        "checks": [
-            {"key": r.guide.key, "label": r.guide.label, "moment": r.guide.moment,
-             "value": None if r.value is None else round(r.value, 1), "unit": r.guide.unit,
-             "guide": r.range_text(), "status": r.status, "low_confidence_for_angle": r.low_confidence}
-            for r in a.checks
-        ],
-        "notes": a.warnings,
-    }
-    (args.out / f"{stem}_metrics.json").write_text(json.dumps(summary, indent=2, ensure_ascii=False))
-
-    with open(args.out / f"{stem}_frames.csv", "w", newline="") as f:
-        cols = list(a.series)
-        wr = csv.writer(f)
-        wr.writerow(["frame", "phase"] + cols)
-        for t in range(track.n_frames):
-            wr.writerow([t, a.events.phase(t)] + [f"{a.series[c][t]:.2f}" for c in cols])
-
-    from .render import render_key_frames, render_video
-
-    render_key_frames(frames, a, args.out / f"{stem}_key_frames.jpg")
-    if not args.no_video:
-        print("Rendering the breakdown video ...")
-        render_video(frames, a, args.out / f"{stem}_breakdown.mp4", speed=speed, freeze_s=args.freeze)
-    print(f"Done. Files are in {args.out}/")
+    print(f"Files are in {args.out}/")
     return 0
 
 

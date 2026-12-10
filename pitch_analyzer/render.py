@@ -13,6 +13,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from . import landmarks as L
 from .analysis import PHASES, Analysis
+from .pose import iter_frames
 
 VIDEO_H = 1280
 PANEL_W = 640
@@ -264,50 +265,68 @@ def compose(frame_bgr: np.ndarray, a: Analysis, t: int, banner: str | None = Non
     return canvas
 
 
-def render_video(frames: list[np.ndarray], a: Analysis, out_path: Path,
-                 speed: float = 0.5, freeze_s: float = 1.0) -> None:
+def render_video(video_path: Path, a: Analysis, out_path: Path,
+                 speed: float = 0.5, freeze_s: float = 1.0, progress=None) -> None:
     if shutil.which("ffmpeg") is None:
         raise RuntimeError("ffmpeg is required to write the video")
     fps_out = a.track.fps * speed
-    first = compose(frames[0], a, 0)
-    W, H = first.size
-    cmd = [
-        "ffmpeg", "-y", "-loglevel", "error",
-        "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", f"{fps_out:.4f}", "-i", "-",
-        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "20", "-preset", "medium",
-        "-movflags", "+faststart", str(out_path),
-    ]
-    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
+    n = a.track.n_frames
     holds = {a.events.foot_strike: "FOOT STRIKE", a.events.release: "RELEASE"}
     n_hold = int(round(freeze_s * fps_out))
+    proc = None
     try:
-        for t, frame in enumerate(frames):
-            img = first if t == 0 else compose(frame, a, t)
+        for t, frame in enumerate(iter_frames(video_path)):
+            if t >= n:
+                break
+            img = compose(frame, a, t)
+            if proc is None:
+                W, H = img.size
+                proc = subprocess.Popen([
+                    "ffmpeg", "-y", "-loglevel", "error",
+                    "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}",
+                    "-r", f"{fps_out:.4f}", "-i", "-",
+                    "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "20", "-preset", "medium",
+                    "-movflags", "+faststart", str(out_path),
+                ], stdin=subprocess.PIPE)
             proc.stdin.write(img.tobytes())
             if t in holds and n_hold > 0:
                 held = compose(frame, a, t, banner=holds[t]).tobytes()
                 for _ in range(n_hold):
                     proc.stdin.write(held)
+            if progress and t % 5 == 0:
+                progress(t, n)
     finally:
-        proc.stdin.close()
-        if proc.wait() != 0:
-            raise RuntimeError("ffmpeg failed while writing the video")
+        if proc is not None:
+            proc.stdin.close()
+            if proc.wait() != 0:
+                raise RuntimeError("ffmpeg failed while writing the video")
 
 
-def render_key_frames(frames: list[np.ndarray], a: Analysis, out_path: Path) -> None:
-    """One image with the detected moments side by side, to check detection quickly."""
+def key_frame_picks(a: Analysis) -> list[tuple[str, int]]:
     ev = a.events
-    n = len(frames)
-    picks = [
+    n = a.track.n_frames
+    return [
         ("Set", max(0, ev.lift_start - 5)),
         (f"Leg lift peak · {ev.peak_lift}", ev.peak_lift),
         (f"Foot strike · {ev.foot_strike}", ev.foot_strike),
         (f"Release · {ev.release}", ev.release),
         ("Finish", min(n - 1, ev.release + (n - 1 - ev.release) // 2)),
     ]
+
+
+def render_key_frames(video_path: Path, a: Analysis, out_path: Path) -> None:
+    """One image with the detected moments side by side, to check detection quickly."""
+    picks = key_frame_picks(a)
+    wanted = {t for _, t in picks}
+    grabbed = {}
+    for t, frame in enumerate(iter_frames(video_path)):
+        if t in wanted:
+            grabbed[t] = frame
+        if t >= max(wanted):
+            break
     tiles = []
     for label, t in picks:
-        frame = frames[t]
+        frame = grabbed[t]
         h, w = frame.shape[:2]
         scale = VIDEO_H / h
         img = Image.fromarray(frame[:, :, ::-1]).resize((int(w * scale), VIDEO_H), Image.BILINEAR)

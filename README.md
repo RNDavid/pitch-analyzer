@@ -2,6 +2,31 @@
 
 Break down one pitching delivery from a phone video, frame by frame, with numbers.
 
+## Using the app (for coaches)
+
+The app runs on your own computer and opens in your web browser. Videos never leave your computer.
+
+**One-time setup**
+1. Install [Docker Desktop](https://www.docker.com/products/docker-desktop/) (Mac or Windows) and open it. Wait until it says it's running.
+2. Download this project: the green **Code** button on GitHub → **Download ZIP**, then unzip it somewhere you'll find it again (e.g. Documents).
+
+**Every time**
+1. Make sure Docker Desktop is open.
+2. Double-click **`start-mac.command`** (Mac) or **`start-windows.bat`** (Windows) in the project folder. The first start takes about 5 minutes while it builds; after that it's a few seconds. Your browser opens to **http://localhost:8080**.
+   - Mac may say the file "can't be opened because it is from an unidentified developer". Right-click it → **Open** → **Open** (only needed once).
+   - If double-clicking opens a text editor or does nothing: open Terminal, type `chmod +x ` (with the space), drag `start-mac.command` and `stop-mac.command` into the window, press Enter, then double-click again.
+3. Drop in a video, enter the player's height, choose whether it was filmed in slow motion (120 or 240 fps), and press **Analyze pitch**. A 10-second clip takes about a minute.
+4. When you're done, double-click **`stop-mac.command`** / **`stop-windows.bat`**, or leave it running. It's only reachable from your own computer.
+
+**In the app**
+- **Past analyses** are listed on the left. Each player's height and throwing hand are remembered.
+- **Fix key moments**: if foot strike or release is off by a few frames, step through the clip, press *Use this frame*, and re-run. It takes about 20 seconds.
+- **Change options** re-runs with a different height or frame rate.
+- **Download** the breakdown video, or the numbers as a spreadsheet (CSV).
+- Everything is stored in the `data` folder inside the project folder. Delete an analysis in the app, or delete that folder to remove all of them.
+
+## What you get
+
 Give it a clip of one pitch and the pitcher's height. You get back:
 
 - **`*_breakdown.mp4`**: the delivery with a skeleton and angle tags drawn on the body, next to a live panel showing:
@@ -36,14 +61,22 @@ Give it a clip of one pitch and the pitcher's height. You get back:
 - Keep the phone still (a tripod or a fence clip) and don't zoom.
 - One pitch per clip. Trim off long pauses before and after.
 
-## Running it
+## Running from source (developers)
 
-Needs Python 3.10+, FFmpeg, and on Linux the OpenGL/EGL libraries MediaPipe loads (`apt-get install ffmpeg libegl1 libgles2 libgl1`). A Docker image is planned so none of this needs installing by hand.
+The Docker image is the easy way: `docker compose up -d --build`, then open http://localhost:8080.
+
+Without Docker you need Python 3.10+, FFmpeg, and on Linux the OpenGL/EGL libraries MediaPipe loads (`apt-get install ffmpeg libegl1 libgles2 libgl1`).
 
 ```bash
-pip install -e .
-pitch-analyzer my_pitch.mov --height 5ft6 --capture-fps 240
+pip install -e ".[ui,dev]"
+pitch-analyzer-ui                      # the browser app, on http://localhost:8080
+pitch-analyzer my_pitch.mov --height 6ft1 --capture-fps 120   # or the command line
+pytest
 ```
+
+Layout: `pitch_analyzer/pose.py` (body tracking), `analysis.py` (key moments and measurements), `checks.py` (guide ranges), `render.py` (video and panel), `pipeline.py` (one run, shared by the command line and the app), `server.py` and `web/` (the browser app).
+
+### Command line
 
 The pose model (~30 MB) downloads into `models/` on first run. Results go to `out/`.
 
@@ -80,11 +113,12 @@ The default ranges are rough starting points from adult studies. They are not ve
 
 ## Privacy
 
-Player videos, especially of kids, stay on your machine. `.gitignore` blocks video files and outputs from being committed; keep it that way.
+Player videos, especially of kids, stay on your machine: the app only listens on `127.0.0.1` and stores everything in `data/`. `.gitignore` blocks videos, `data/` and outputs from being committed; keep it that way.
 
 ## Roadmap
 
 1. ~~Core script: clip in, annotated video and numbers out~~
 2. Tune key-moment detection on 5–10 side-view clips
-3. Local web page plus Docker image, so a coach can drag and drop a clip
-4. Side-by-side comparisons, per-player history, PDF report, written coaching notes
+3. ~~Local browser app plus Docker image, so a coach can drag and drop a clip~~
+4. Publish a ready-built image so the first start doesn't need to build
+5. Side-by-side comparisons, per-player history, PDF report, written coaching notes

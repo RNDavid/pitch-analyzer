@@ -1,0 +1,15 @@
+.git
+.gitignore
+data
+out
+models
+tests
+**/__pycache__
+*.egg-info
+*.mov
+*.MOV
+*.mp4
+*.MP4
+*.npz
+start-*
+stop-*

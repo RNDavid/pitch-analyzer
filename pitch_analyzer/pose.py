@@ -63,25 +63,56 @@ def ensure_model(path: Path = DEFAULT_MODEL) -> Path:
     return path
 
 
-def read_frames(video_path: Path) -> tuple[list[np.ndarray], float]:
-    """Read all frames (BGR), with the phone's rotation already applied."""
+@dataclass
+class VideoInfo:
+    fps: float
+    frames: int      # as reported by the file; may be off by a few
+    width: int       # after the phone's rotation is applied
+    height: int
+
+    @property
+    def duration(self) -> float:
+        return self.frames / self.fps if self.fps else 0.0
+
+
+def _open(video_path: Path) -> cv2.VideoCapture:
     cap = cv2.VideoCapture(str(video_path))
     if not cap.isOpened():
         raise RuntimeError(f"Could not open video: {video_path}")
-    fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
-    frames = []
-    while True:
+    return cap
+
+
+def video_info(video_path: Path) -> VideoInfo:
+    cap = _open(video_path)
+    try:
         ok, frame = cap.read()
         if not ok:
-            break
-        frames.append(frame)
-    cap.release()
-    if not frames:
-        raise RuntimeError(f"No frames in video: {video_path}")
-    return frames, fps
+            raise RuntimeError(f"No frames in video: {video_path}")
+        h, w = frame.shape[:2]
+        return VideoInfo(cap.get(cv2.CAP_PROP_FPS) or 30.0,
+                         int(cap.get(cv2.CAP_PROP_FRAME_COUNT)), w, h)
+    finally:
+        cap.release()
 
 
-def track_pose(frames: list[np.ndarray], fps: float, model_path: Path = DEFAULT_MODEL) -> PoseTrack:
+def iter_frames(video_path: Path):
+    """Yield frames (BGR) one at a time, with the phone's rotation applied,
+    so long or high-resolution clips don't have to fit in memory."""
+    cap = _open(video_path)
+    try:
+        while True:
+            ok, frame = cap.read()
+            if not ok:
+                break
+            yield frame
+    finally:
+        cap.release()
+
+
+def track_pose(frames, fps: float, total: int | None = None, progress=None,
+               model_path: Path = DEFAULT_MODEL) -> PoseTrack:
+    """Track the body in every frame. `frames` can be any iterable of BGR
+    frames; `progress(done, total)` is called as frames are processed."""
     from mediapipe import Image, ImageFormat
     from mediapipe.tasks.python import BaseOptions, vision
 
@@ -94,12 +125,17 @@ def track_pose(frames: list[np.ndarray], fps: float, model_path: Path = DEFAULT_
         min_pose_presence_confidence=0.5,
         min_tracking_confidence=0.5,
     )
-    h, w = frames[0].shape[:2]
-    T = len(frames)
-    image = np.full((T, 33, 3), np.nan)
-    world = np.full((T, 33, 3), np.nan)
+    image_rows, world_rows = [], []
+    h = w = 0
     with vision.PoseLandmarker.create_from_options(options) as landmarker:
         for i, frame in enumerate(frames):
+            h, w = frame.shape[:2]
+            img_row = np.full((33, 3), np.nan)
+            world_row = np.full((33, 3), np.nan)
+            image_rows.append(img_row)
+            world_rows.append(world_row)
+            if progress and i % 5 == 0:
+                progress(i, total)
             rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
             result = landmarker.detect_for_video(
                 Image(image_format=ImageFormat.SRGB, data=rgb),
@@ -108,7 +144,12 @@ def track_pose(frames: list[np.ndarray], fps: float, model_path: Path = DEFAULT_
             if not result.pose_landmarks:
                 continue
             for j, lm in enumerate(result.pose_landmarks[0]):
-                image[i, j] = (lm.x * w, lm.y * h, lm.visibility or 0.0)
+                img_row[j] = (lm.x * w, lm.y * h, lm.visibility or 0.0)
             for j, lm in enumerate(result.pose_world_landmarks[0]):
-                world[i, j] = (lm.x, lm.y, lm.z)
+                world_row[j] = (lm.x, lm.y, lm.z)
+    if not image_rows:
+        raise RuntimeError("The video has no frames")
+    image, world = np.stack(image_rows), np.stack(world_rows)
+    if np.isnan(image[:, 0, 0]).mean() > 0.5:
+        raise RuntimeError("No pitcher found in most of the video. Is the whole body in frame?")
     return PoseTrack(image, world, fps, w, h)

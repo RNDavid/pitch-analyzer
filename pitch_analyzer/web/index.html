@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pitch Analyzer</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <aside id="sidebar">
+    <div class="brand">
+      <div class="logo">⚾</div>
+      <div>
+        <div class="brand-name">Pitch Analyzer</div>
+        <div class="brand-sub">Videos stay on this computer</div>
+      </div>
+    </div>
+    <button id="new-btn" class="btn primary block">+ New analysis</button>
+    <div class="side-label">Past analyses</div>
+    <ul id="history"></ul>
+  </aside>
+
+  <main>
+    <!-- 1. Upload -->
+    <section id="view-upload" class="view">
+      <h1>Analyze a pitch</h1>
+      <p class="lead">Drop in a phone video of one pitch. You'll get a slowed-down breakdown with the body tracked, the key moments marked, and the numbers beside it.</p>
+      <label id="drop" class="drop">
+        <input id="file" type="file" accept="video/*,.mov,.mp4,.m4v" hidden>
+        <div class="drop-icon">⬆</div>
+        <div class="drop-title">Drop a video here, or click to choose</div>
+        <div class="drop-sub">.mov or .mp4 · one pitch per clip</div>
+      </label>
+      <div id="upload-status" class="status-line hidden"></div>
+
+      <div class="tips">
+        <h2>Filming tips</h2>
+        <div class="tip-grid">
+          <div class="tip"><b>From the side</b><span>90° off the line to the plate, on the side his chest faces in the set (third-base side for a right-hander).</span></div>
+          <div class="tip"><b>Hip height, phone still</b><span>Tripod or fence clip, level, no zoom. Whole body in frame from set to finish.</span></div>
+          <div class="tip"><b>Landscape</b><span>Turn the phone sideways so the stride doesn't run out of the frame.</span></div>
+          <div class="tip"><b>Slow motion</b><span>120 or 240 fps catches the release. You'll be asked which one.</span></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. Options -->
+    <section id="view-setup" class="view hidden">
+      <div class="crumbs"><span id="setup-file"></span></div>
+      <h1>Set up the analysis</h1>
+      <div class="setup">
+        <div class="card preview-card">
+          <video id="setup-video" muted playsinline controls preload="metadata"></video>
+          <div id="setup-chips" class="chips"></div>
+        </div>
+        <form id="setup-form" class="card form" autocomplete="off">
+          <div class="field">
+            <label for="player">Player <span class="opt">optional</span></label>
+            <input id="player" list="players" maxlength="60" placeholder="Name, for your history list">
+            <datalist id="players"></datalist>
+          </div>
+
+          <div class="field">
+            <label>Height</label>
+            <div class="row">
+              <div class="seg small" id="height-unit">
+                <button type="button" data-v="ftin" class="on">ft / in</button>
+                <button type="button" data-v="cm">cm</button>
+              </div>
+              <div id="height-ftin" class="row">
+                <select id="h-ft"></select><span class="unit">ft</span>
+                <select id="h-in"></select><span class="unit">in</span>
+              </div>
+              <div id="height-cm" class="row hidden">
+                <input id="h-cm" type="number" min="100" max="240" step="1" placeholder="185"><span class="unit">cm</span>
+              </div>
+            </div>
+            <div class="hint">Used to turn movement into inches.</div>
+          </div>
+
+          <div class="field">
+            <label>Throws</label>
+            <div class="seg" id="throws">
+              <button type="button" data-v="auto" class="on">Detect</button>
+              <button type="button" data-v="R">Right</button>
+              <button type="button" data-v="L">Left</button>
+            </div>
+          </div>
+
+          <div class="field">
+            <label>Filmed at</label>
+            <div class="seg" id="capture">
+              <button type="button" data-v="">Normal speed</button>
+              <button type="button" data-v="120">120 fps slow-mo</button>
+              <button type="button" data-v="240">240 fps slow-mo</button>
+            </div>
+            <div class="hint" id="capture-hint"></div>
+          </div>
+
+          <details class="more">
+            <summary>Video options</summary>
+            <div class="field">
+              <label>Breakdown playback</label>
+              <div class="seg" id="speed">
+                <button type="button" data-v="auto" class="on">Automatic</button>
+                <button type="button" data-v="0.5">Half speed</button>
+                <button type="button" data-v="1">Normal</button>
+              </div>
+              <div class="hint">Automatic plays slow-motion clips at their own speed and others at half speed.</div>
+            </div>
+            <div class="field">
+              <label class="check"><input id="freeze" type="checkbox" checked> Pause on foot strike and release</label>
+            </div>
+          </details>
+
+          <div id="setup-error" class="error hidden"></div>
+          <button id="run-btn" class="btn primary big" type="submit">Analyze pitch</button>
+        </form>
+      </div>
+    </section>
+
+    <!-- 3. Working -->
+    <section id="view-progress" class="view hidden">
+      <h1 id="progress-title">Analyzing…</h1>
+      <div class="card progress-card">
+        <div class="progress-stage" id="progress-stage">Starting</div>
+        <div class="bar"><div id="progress-bar"></div></div>
+        <div class="hint">A 10-second clip takes about a minute. You can leave this page; it keeps going.</div>
+      </div>
+    </section>
+
+    <!-- 4. Results -->
+    <section id="view-result" class="view hidden">
+      <div class="result-head">
+        <div>
+          <div class="crumbs" id="result-date"></div>
+          <h1 id="result-title">Breakdown</h1>
+          <div id="result-chips" class="chips"></div>
+        </div>
+        <div class="actions">
+          <button id="edit-btn" class="btn">Change options</button>
+          <button id="delete-btn" class="btn danger">Delete</button>
+        </div>
+      </div>
+      <div id="result-notes"></div>
+
+      <div class="result-grid">
+        <div class="card video-card">
+          <video id="result-video" controls playsinline preload="metadata"></video>
+          <div class="downloads">
+            <a id="dl-video" class="btn small" download>Download video</a>
+            <a id="dl-csv" class="btn small" download>Frame data (CSV)</a>
+            <a id="dl-json" class="btn small" download>Numbers (JSON)</a>
+          </div>
+        </div>
+        <div class="side-col">
+          <div class="card">
+            <h2>At foot strike</h2>
+            <table class="checks" id="checks-fs"></table>
+          </div>
+          <div class="card">
+            <h2>At release</h2>
+            <table class="checks" id="checks-rel"></table>
+          </div>
+          <div class="card">
+            <h2>Tempo</h2>
+            <table class="checks" id="tempo"></table>
+          </div>
+          <p class="fine">Estimates from one phone camera: guides, not verdicts. <b>?</b> means the camera angle is poor for that number.</p>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2>Key moments</h2>
+          <button id="fix-btn" class="btn small">Fix key moments</button>
+        </div>
+        <img id="key-frames" alt="Set, leg-lift peak, foot strike, release and finish">
+        <div id="fix-panel" class="fix hidden">
+          <p class="hint">Step through the clip to the right frame, then press <b>Use this frame</b> on the matching row. Re-running is quick because the body tracking is kept.</p>
+          <div class="fix-grid">
+            <div>
+              <video id="fix-video" muted playsinline preload="auto"></video>
+              <div class="scrub">
+                <button type="button" class="btn small" data-step="-10">−10</button>
+                <button type="button" class="btn small" data-step="-1">◀ 1</button>
+                <div class="frame-no">frame <b id="fix-frame">0</b></div>
+                <button type="button" class="btn small" data-step="1">1 ▶</button>
+                <button type="button" class="btn small" data-step="10">+10</button>
+              </div>
+              <input id="fix-slider" type="range" min="0" value="0" step="1">
+            </div>
+            <div class="fix-rows" id="fix-rows"></div>
+          </div>
+          <div class="row end">
+            <button id="fix-reset" class="btn">Back to automatic</button>
+            <button id="fix-run" class="btn primary">Re-run with these frames</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>
